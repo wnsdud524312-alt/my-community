@@ -1,5 +1,5 @@
 // app/api/admin/inquiries/[id]/answer/route.ts
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireAdminRole } from "@/lib/adminGuard";
 
@@ -28,14 +28,17 @@ function extractInquiryIdFromUrl(reqUrl: string): number | null {
 }
 
 export async function POST(
-  req: Request,
-  _ctx: { params: { id: string } } // 있어도 안 써요
+  req: NextRequest,
+  _context: { params: Promise<{ id: string }> } // ✅ Next 16 타입 요구사항 충족(우린 안 씀)
 ) {
   try {
     const { userId, admin } = await requireAdminRole();
-    if (!admin) return NextResponse.json({ error: "권한이 없어요." }, { status: 403 });
-    if (admin.role !== "gold" && admin.role !== "silver")
+    if (!admin) {
       return NextResponse.json({ error: "권한이 없어요." }, { status: 403 });
+    }
+    if (admin.role !== "gold" && admin.role !== "silver") {
+      return NextResponse.json({ error: "권한이 없어요." }, { status: 403 });
+    }
 
     const inquiryId = extractInquiryIdFromUrl(req.url);
     if (!inquiryId) {
@@ -47,9 +50,13 @@ export async function POST(
 
     const body = (await req.json()) as Body;
     const msg = (body?.body ?? "").trim();
-    const image_urls = Array.isArray(body?.image_urls) ? body.image_urls.filter(Boolean) : [];
+    const image_urls = Array.isArray(body?.image_urls)
+      ? body.image_urls.filter(Boolean)
+      : [];
 
-    if (!msg) return NextResponse.json({ error: "답변 내용이 필요해요." }, { status: 400 });
+    if (!msg) {
+      return NextResponse.json({ error: "답변 내용이 필요해요." }, { status: 400 });
+    }
 
     // ✅ 문의 존재 확인
     const { data: exists, error: exErr } = await supabaseAdmin
@@ -96,6 +103,9 @@ export async function POST(
 
     return NextResponse.json({ ok: true }, { status: 200 });
   } catch (e: any) {
-    return NextResponse.json({ error: e?.message ?? "답변 실패" }, { status: 500 });
+    return NextResponse.json(
+      { error: e?.message ?? "답변 실패" },
+      { status: 500 }
+    );
   }
 }

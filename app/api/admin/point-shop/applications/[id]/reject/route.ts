@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+// app/api/admin/point-shop/applications/[id]/reject/route.ts
+import { NextRequest, NextResponse } from "next/server";
 import { requireAdminRole } from "@/lib/adminGuard";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
-function parseIdFallback(req: Request) {
+function parseIdFallback(req: NextRequest) {
   // /api/admin/point-shop/applications/[id]/reject
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -11,7 +12,10 @@ function parseIdFallback(req: Request) {
   return Number(parts[i + 1]);
 }
 
-export async function POST(req: Request, ctx: { params: { id: string } }) {
+export async function POST(
+  req: NextRequest,
+  ctx: { params: Promise<{ id: string }> }
+) {
   try {
     const { admin, userId } = await requireAdminRole();
 
@@ -20,9 +24,12 @@ export async function POST(req: Request, ctx: { params: { id: string } }) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const reason = typeof body?.reason === "string" ? body.reason : "";
+    const reason = typeof (body as any)?.reason === "string" ? (body as any).reason : "";
 
-    const appId = Number(ctx?.params?.id ?? NaN);
+    // ✅ Next 16: params는 Promise일 수 있어 await
+    const { id } = await ctx.params;
+
+    const appId = Number(id ?? NaN);
     const finalId = Number.isFinite(appId) ? appId : parseIdFallback(req);
 
     if (!Number.isFinite(finalId)) {
@@ -39,7 +46,10 @@ export async function POST(req: Request, ctx: { params: { id: string } }) {
     if (!app) return NextResponse.json({ error: "신청을 찾을 수 없어요." }, { status: 404 });
 
     if ((app as any).status !== "pending") {
-      return NextResponse.json({ error: "검토중(pending) 상태만 거절할 수 있어요." }, { status: 400 });
+      return NextResponse.json(
+        { error: "검토중(pending) 상태만 거절할 수 있어요." },
+        { status: 400 }
+      );
     }
 
     const { error: updErr } = await supabaseAdmin
@@ -60,12 +70,15 @@ export async function POST(req: Request, ctx: { params: { id: string } }) {
     });
 
     if (notiErr) {
-      return NextResponse.json({ error: `알림 생성 실패: ${notiErr.message}` }, { status: 500 });
+      return NextResponse.json(
+        { error: `알림 생성 실패: ${notiErr.message}` },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     console.error(e);
-    return NextResponse.json({ error: e.message ?? "서버 오류" }, { status: 500 });
+    return NextResponse.json({ error: e?.message ?? "서버 오류" }, { status: 500 });
   }
 }
