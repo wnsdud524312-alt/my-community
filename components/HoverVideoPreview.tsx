@@ -14,25 +14,23 @@ type OpenMode = "hover" | "click";
 
 declare global {
   interface Window {
-    YT?: any;
+    YT: any;
     onYouTubeIframeAPIReady?: () => void;
   }
 }
 
-function loadYouTubeIframeAPI(): Promise<void> {
-  return new Promise((resolve) => {
-    if (window.YT && window.YT.Player) {
-      resolve();
-      return;
-    }
+function loadYouTubeIframeAPI() {
+  return new Promise<void>((resolve) => {
+    if (typeof window === "undefined") return resolve();
+    if (window.YT && window.YT.Player) return resolve();
 
     const existing = document.getElementById("yt-iframe-api");
     if (existing) {
-      const check = () => {
-        if (window.YT && window.YT.Player) resolve();
-        else setTimeout(check, 50);
+      const tick = () => {
+        if (window.YT && window.YT.Player) return resolve();
+        requestAnimationFrame(tick);
       };
-      check();
+      tick();
       return;
     }
 
@@ -45,61 +43,38 @@ function loadYouTubeIframeAPI(): Promise<void> {
   });
 }
 
-export default function HoverVideoPreview({ items }: { items: VideoItem[] }) {
+export default function HoverVideoPreview({
+  items,
+  aspectClassName = "aspect-video",
+}: {
+  items: VideoItem[];
+  aspectClassName?: string;
+}) {
   const timerRef = useRef<number | null>(null);
 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<VideoItem | null>(null);
-  const [mode, setMode] = useState<OpenMode>("hover");
+  const [openMode, setOpenMode] = useState<OpenMode>("hover");
+  const [shouldMute, setShouldMute] = useState(true);
 
   const playerRef = useRef<any>(null);
-  const hostId = useMemo(
-    () => `yt-player-${Math.random().toString(16).slice(2)}`,
-    []
-  );
-
-  const clearTimer = () => {
-    if (timerRef.current) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  };
-
-  const openVideo = (item: VideoItem, openMode: OpenMode) => {
-    clearTimer();
-    setMode(openMode);
-    setActive(item);
-    setOpen(true);
-  };
-
-  const onHover = (item: VideoItem) => {
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      openVideo(item, "hover");
-    }, 2000);
-  };
-
-  const onLeave = () => clearTimer();
+  const hostId = useMemo(() => `yt-host-${Math.random().toString(36).slice(2)}`, []);
 
   const destroyPlayer = () => {
-    if (playerRef.current) {
-      try {
-        playerRef.current.destroy();
-      } catch {}
-      playerRef.current = null;
-    }
+    try {
+      if (playerRef.current?.destroy) playerRef.current.destroy();
+    } catch {}
+    playerRef.current = null;
   };
 
-  const close = () => {
-    setOpen(false);
-    setActive(null);
-    destroyPlayer();
-  };
-
-  // ESC로 닫기
+  // ESC 닫기
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        setOpen(false);
+        setActive(null);
+        destroyPlayer();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -118,8 +93,6 @@ export default function HoverVideoPreview({ items }: { items: VideoItem[] }) {
 
       destroyPlayer();
 
-      const shouldMute = mode === "hover";
-
       playerRef.current = new window.YT.Player(hostId, {
         videoId: active.youtubeId,
         playerVars: {
@@ -131,19 +104,10 @@ export default function HoverVideoPreview({ items }: { items: VideoItem[] }) {
         events: {
           onReady: (event: any) => {
             try {
-              if (shouldMute) {
-                event.target.mute();
-              } else {
-                event.target.unMute();
-                event.target.setVolume(20); // ✅ 클릭 시 시작 볼륨 20%
-              }
-              event.target.playVideo(); // ✅ autoplay 보강
-            } catch (e) {
-              console.error("YT onReady play error:", e);
-            }
-          },
-          onError: (e: any) => {
-            console.error("YT player error:", e);
+              if (shouldMute) event.target.mute();
+              else event.target.unMute();
+              event.target.playVideo();
+            } catch {}
           },
         },
       });
@@ -153,23 +117,51 @@ export default function HoverVideoPreview({ items }: { items: VideoItem[] }) {
 
     return () => {
       cancelled = true;
+      destroyPlayer();
     };
-  }, [open, active, mode, hostId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, active?.youtubeId, shouldMute]);
+
+  const clearTimer = () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
+
+  const onEnter = (v: VideoItem) => {
+    clearTimer();
+    setOpenMode("hover");
+    timerRef.current = window.setTimeout(() => {
+      setShouldMute(true);
+      setActive(v);
+      setOpen(true);
+    }, 2000);
+  };
+
+  const onLeave = () => clearTimer();
+
+  const onClick = (v: VideoItem) => {
+    clearTimer();
+    setOpenMode("click");
+    setShouldMute(false);
+    setActive(v);
+    setOpen(true);
+  };
 
   return (
     <>
       {/* Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {items.map((v) => (
-          <div
+          <button
             key={v.youtubeId}
-            onMouseEnter={() => onHover(v)}
+            type="button"
+            onMouseEnter={() => onEnter(v)}
             onMouseLeave={onLeave}
-            onClick={() => openVideo(v, "click")} // ✅ 클릭: 즉시 열기
-            className="group cursor-pointer overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+            onClick={() => onClick(v)}
+            className="group overflow-hidden rounded-2xl border border-neutral-200 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
           >
             <div
-              className="aspect-video w-full bg-neutral-200"
+              className={`${aspectClassName} w-full bg-neutral-200`}
               style={{
                 backgroundImage: `url(${v.thumbnail})`,
                 backgroundSize: "cover",
@@ -177,52 +169,57 @@ export default function HoverVideoPreview({ items }: { items: VideoItem[] }) {
               }}
             />
             <div className="p-4">
-              <div className="line-clamp-2 text-sm font-semibold group-hover:underline">
+              <div className="line-clamp-2 text-sm font-semibold text-neutral-900">
                 {v.title}
               </div>
               <div className="mt-2 text-xs text-neutral-500">{v.channel}</div>
-              <div className="mt-2 text-xs text-neutral-400">
-                마우스로 미리보기 · 클릭시 바로 재생
-              </div>
             </div>
-          </div>
+          </button>
         ))}
       </div>
 
       {/* Modal */}
       {open && active && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onClick={close}
-        >
-          <div
-            className="w-full max-w-4xl overflow-hidden rounded-2xl bg-black shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 bg-neutral-900 px-4 py-3">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-4xl overflow-hidden rounded-2xl bg-black shadow-xl">
+            <div className="flex items-center justify-between bg-neutral-900 px-4 py-3">
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-white">
-                  {active.title}
-                </div>
+                <div className="truncate text-sm font-semibold text-white">{active.title}</div>
                 <div className="truncate text-xs text-white/70">{active.channel}</div>
               </div>
+
               <button
-                onClick={close}
-                className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/20"
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setActive(null);
+                  destroyPlayer();
+                }}
+                className="rounded-md bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/15"
               >
-                닫기 (ESC)
+                닫기
               </button>
             </div>
 
-            <div className="aspect-video w-full bg-black">
-              {/* ✅ 여기에 유튜브 플레이어가 붙음 */}
-              <div id={hostId} className="h-full w-full" />
-            </div>
+            <div className="bg-black">
+              <div className="aspect-video w-full">
+                <div id={hostId} className="h-full w-full" />
+              </div>
 
-            <div className="bg-neutral-950 px-4 py-3 text-xs text-white/70">
-              {mode === "hover"
-                ? "미리보기는 자동재생 때문에 무음으로 시작해요."
-                : "클릭 재생은 볼륨 20%로 시작해요."}
+              {openMode === "hover" && (
+                <div className="flex items-center justify-between gap-2 bg-neutral-900 px-4 py-3">
+                  <div className="text-xs text-white/70">
+                    미리보기는 음소거로 재생돼요. 클릭 재생을 원하면 카드 클릭으로 열어주세요.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShouldMute((v) => !v)}
+                    className="rounded-md bg-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/15"
+                  >
+                    {shouldMute ? "음소거 해제" : "음소거"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

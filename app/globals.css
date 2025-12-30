@@ -1,15 +1,11 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
 :root {
   --background: #ffffff;
   --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-brand: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -22,9 +18,81 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-brand);
+  font-family: var(--font-noto-sans), system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", Arial, "Apple SD Gothic Neo", sans-serif;
 }
 
-:root {
-  --font-brand: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", sans-serif;
+.ProseMirror {
+  outline: none;
+}
+
+.ProseMirror p {
+  margin: 0.6rem 0;
+}
+
+.ProseMirror img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+  border-radius: 16px;
+}
+
+.ProseMirror iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 우리가 YoutubeWithWidth에서 wrapper div로 aspect-video를 만들기 때문에
+   wrapper 내부가 찌그러지지 않게 보정 */
+.ProseMirror > div[style*="padding-top:56.25%"] {
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+/* ===== TipTap NodeView Media Styles ===== */
+.tiptap-media-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+
+.tiptap-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid #e5e5e5;
+}
+
+.tiptap-yt-box {
+  margin: 0 auto;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #e5e5e5;
+}
+
+.tiptap-yt-aspect {
+  position: relative;
+  width: 100%;
+  padding-top: 56.25%;
+}
+
+.tiptap-yt-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* TipTap 미디어가 안 보이는 문제 방지 */
+.tiptap-editor img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.tiptap-editor iframe {
+  display: block;
 }

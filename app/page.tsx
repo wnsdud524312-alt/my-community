@@ -1,48 +1,659 @@
 // app/page.tsx
+"use client";
+
 import Link from "next/link";
 import HoverVideoPreview from "@/components/HoverVideoPreview";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "@/lib/supabaseClient";
 
-type EventCard = {
+type EventCard = { title: string; href: string; image: string };
+
+type HomeEventTileApiItem = {
+  slot: number;
   title: string;
-  href: string;
-  image: string;
+  image_url: string;
+  link_url: string | null;
 };
 
-const videos = [
-  {
-    title: "윈도우 때문에 치킨 못 먹은 소년...",
-    channel: "김도팔",
-    thumbnail: "/images/video-1.jpg",
-    youtubeId: "IU2w8In3z0Y",
-  },
-  {
-    title: "초보를 위한 세팅 가이드",
-    channel: "Creator B",
-    thumbnail: "/images/video-2.jpg",
-    youtubeId: "M7lc1UVf-VE",
-  },
-  {
-    title: "편집 꿀팁 10분 요약",
-    channel: "Creator C",
-    thumbnail: "/images/video-3.jpg",
-    youtubeId: "ysz5S6PUM-U",
-  },
-  {
-    title: "라이브 클립 베스트",
-    channel: "Creator D",
-    thumbnail: "/images/video-4.jpg",
-    youtubeId: "aqz-KE-bpKQ",
-  },
-];
+type PromoItem = {
+  application_id: number;
+  slot_id: number;
+  starts_at: string;
+  ends_at: string;
+  text: string | null;
+  link: string | null;
+};
 
-const events: EventCard[] = [
-  { title: "12월 챌린지", href: "#", image: "/images/event-1.jpg" },
-  { title: "콜라보 모집", href: "#", image: "/images/event-2.jpg" },
-  { title: "제휴/광고", href: "#", image: "/images/event-3.jpg" },
-  { title: "굿즈/스토어", href: "#", image: "/images/event-4.jpg" },
-];
+type VideoPromoApiItem = {
+  id: number;
+  created_at: string;
+  video_url: string;
+  relation?: string;
+};
 
+type VideoCard = {
+  title: string;
+  channel: string;
+  thumbnail: string;
+  youtubeId: string;
+};
+
+type HomePostItem = {
+  id: number;
+  title: string;
+  created_at: string;
+  author_id: string | null;
+  noticeboard_id: number | null;
+};
+
+type Noticeboard = {
+  id: number;
+  slug: string;
+  name: string;
+  group_key: string;
+  is_active: boolean;
+  sort_order: number;
+  created_at?: string | null;
+};
+
+type ProfileRow = { id: string; nickname_full: string | null };
+
+const COMMUNITY_GROUP_KEY = "community";
+const NOTICEBOARD_ID_JOBS = 1;
+
+/** ===== 공통 유틸 ===== */
+function isSafeHttpUrl(url: string) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isSafeHref(href: string) {
+  if (!href) return false;
+  if (href.startsWith("/")) return true;
+  return isSafeHttpUrl(href);
+}
+
+function normalizeTilesToEvents(items: HomeEventTileApiItem[]): EventCard[] {
+  const bySlot = new Map<number, HomeEventTileApiItem>();
+  for (const it of items ?? []) {
+    const s = Number(it.slot);
+    if (s >= 1 && s <= 4) bySlot.set(s, it);
+  }
+
+  const out: EventCard[] = [];
+  for (let s = 1; s <= 4; s++) {
+    const it = bySlot.get(s);
+    if (!it) continue;
+
+    const title = (it.title ?? "").toString().trim();
+    const image = (it.image_url ?? "").toString().trim();
+    const href = (it.link_url ?? "").toString().trim();
+
+    if (!title || !image) continue;
+
+    out.push({
+      title,
+      image,
+      href: href && isSafeHref(href) ? href : "#",
+    });
+  }
+  return out;
+}
+
+function uniq<T>(arr: T[]) {
+  return Array.from(new Set(arr));
+}
+
+/** =======================
+ *  1) PromoTicker
+ * ======================= */
+function PromoTicker() {
+  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<PromoItem[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const rotationTimerRef = useRef<number | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const current = useMemo(() => {
+    if (!items.length) return null;
+    const safeIdx = ((idx % items.length) + items.length) % items.length;
+    return items[safeIdx] ?? null;
+  }, [items, idx]);
+
+  const clearTimers = () => {
+    if (rotationTimerRef.current) window.clearInterval(rotationTimerRef.current);
+    if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+    rotationTimerRef.current = null;
+    pollTimerRef.current = null;
+  };
+
+  const startRotation = () => {
+    if (rotationTimerRef.current) window.clearInterval(rotationTimerRef.current);
+    rotationTimerRef.current = window.setInterval(() => setIdx((v) => v + 1), 180_000);
+  };
+
+  const load = async () => {
+    setErrMsg(null);
+    setLoading(true);
+
+    const { data, error } = await supabase.rpc("rpc_point_shop_public_text_promos");
+
+    if (error) {
+      console.error("rpc_point_shop_public_text_promos error:", error);
+      setItems([]);
+      setErrMsg("홍보 문구를 불러오지 못했어요.");
+      setLoading(false);
+      return;
+    }
+
+    const list = (data ?? []) as PromoItem[];
+    setItems(list);
+    setIdx((prev) => (list.length ? prev % list.length : 0));
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    load();
+    startRotation();
+
+    pollTimerRef.current = window.setInterval(() => load(), 30_000);
+
+    return () => clearTimers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onPrev = () => {
+    if (!items.length) return;
+    setIdx((v) => v - 1);
+    startRotation();
+  };
+  const onNext = () => {
+    if (!items.length) return;
+    setIdx((v) => v + 1);
+    startRotation();
+  };
+
+  const displayText =
+    loading
+      ? "홍보 문구 불러오는 중…"
+      : items.length === 0
+        ? "신청 받은 홍보 문구가 없습니다. 포인트 상점에서 신청 해주세요."
+        : (current?.text ?? "홍보 문구가 비어 있어요.");
+
+  const link = current?.link ?? null;
+  const clickable = !!link && isSafeHttpUrl(link);
+
+  return (
+    <section className="rounded-2xl border border-neutral-200 bg-white shadow-sm">
+      <div className="flex items-stretch gap-2 p-3 md:p-4">
+        <button
+          type="button"
+          onClick={onPrev}
+          disabled={loading || items.length <= 1}
+          className="shrink-0 rounded-xl border border-neutral-200 bg-white px-3 text-sm hover:bg-neutral-50 disabled:opacity-40"
+          aria-label="이전 홍보 문구"
+          title="이전"
+        >
+          {"<"}
+        </button>
+
+        {clickable ? (
+          <a
+            href={link!}
+            target="_blank"
+            rel="noreferrer"
+            className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-900 hover:bg-neutral-100"
+            title="클릭하면 링크로 이동해요"
+          >
+            <div className="truncate">
+              <span className="mr-2 inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[11px] text-neutral-700 ring-1 ring-neutral-200">
+                홍보
+              </span>
+              {displayText}
+            </div>
+            {!!errMsg && <div className="mt-1 text-xs text-red-600">{errMsg}</div>}
+          </a>
+        ) : (
+          <div className="min-w-0 flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-900">
+            <div className="truncate">
+              <span className="mr-2 inline-flex items-center rounded-full bg-white px-2 py-0.5 text-[11px] text-neutral-700 ring-1 ring-neutral-200">
+                홍보
+              </span>
+              {displayText}
+            </div>
+            {!!errMsg && <div className="mt-1 text-xs text-red-600">{errMsg}</div>}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onNext}
+          disabled={loading || items.length <= 1}
+          className="shrink-0 rounded-xl border border-neutral-200 bg-white px-3 text-sm hover:bg-neutral-50 disabled:opacity-40"
+          aria-label="다음 홍보 문구"
+          title="다음"
+        >
+          {">"}
+        </button>
+      </div>
+
+      <div className="border-t border-neutral-100 px-4 py-2 text-[11px] text-neutral-500">
+        {items.length > 0 ? (
+          <span>{items.length}개 문구 · 3분마다 자동 변경 · 버튼으로 즉시 넘김</span>
+        ) : (
+          <span>홍보문구 신청방법 : 상단 보유 포인트 클릭 후 포인트 상점 바로가기 클릭하여 신청</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** =======================
+ *  2) FeaturedVideos
+ * ======================= */
+function extractYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname.includes("youtu.be")) return u.pathname.replace("/", "") || null;
+
+    if (u.hostname.includes("youtube.com")) {
+      const v = u.searchParams.get("v");
+      if (v) return v;
+
+      const parts = u.pathname.split("/").filter(Boolean);
+      const embedIdx = parts.indexOf("embed");
+      if (embedIdx >= 0 && parts[embedIdx + 1]) return parts[embedIdx + 1];
+
+      const shortsIdx = parts.indexOf("shorts");
+      if (shortsIdx >= 0 && parts[shortsIdx + 1]) return parts[shortsIdx + 1];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchOEmbed(videoUrl: string) {
+  const u = new URL("https://www.youtube.com/oembed");
+  u.searchParams.set("format", "json");
+  u.searchParams.set("url", videoUrl);
+
+  const res = await fetch(u.toString());
+  if (!res.ok) throw new Error("oembed_failed");
+  return (await res.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
+}
+
+function FeaturedVideos() {
+  const [loading, setLoading] = useState(true);
+  const [cards, setCards] = useState<VideoCard[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
+
+  const pageSize = 4;
+
+  const pageCount = useMemo(() => {
+    if (cards.length === 0) return 1;
+    return Math.max(1, Math.ceil(cards.length / pageSize));
+  }, [cards.length]);
+
+  const visible = useMemo(() => {
+    if (expanded) return cards.slice(0, 8);
+    const start = page * pageSize;
+    return cards.slice(start, start + pageSize);
+  }, [cards, expanded, page]);
+
+  const rotationTimerRef = useRef<number | null>(null);
+
+  const resetRotation = () => {
+    if (rotationTimerRef.current) window.clearInterval(rotationTimerRef.current);
+    rotationTimerRef.current = null;
+
+    if (expanded) return;
+    if (cards.length <= pageSize) return;
+
+    rotationTimerRef.current = window.setInterval(() => {
+      setPage((p) => (p + 1) % pageCount);
+    }, 180_000);
+  };
+
+  const onPrev = () => {
+    if (expanded) return;
+    setPage((p) => (p - 1 + pageCount) % pageCount);
+    resetRotation();
+  };
+
+  const onNext = () => {
+    if (expanded) return;
+    setPage((p) => (p + 1) % pageCount);
+    resetRotation();
+  };
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        setLoading(true);
+
+        const res = await fetch("/api/public/video-promos", { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error ?? "fetch_failed");
+
+        const items = (json?.items ?? []) as VideoPromoApiItem[];
+
+        const uniqList: Array<{ youtubeId: string; url: string }> = [];
+        const seen = new Set<string>();
+
+        for (const it of items) {
+          const id = extractYouTubeId(it.video_url);
+          if (!id) continue;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          uniqList.push({ youtubeId: id, url: it.video_url });
+        }
+
+        const built: VideoCard[] = await Promise.all(
+          uniqList.slice(0, 60).map(async (v) => {
+            try {
+              const o = await fetchOEmbed(v.url);
+              return {
+                youtubeId: v.youtubeId,
+                title: (o.title ?? "홍보 영상").toString(),
+                channel: (o.author_name ?? "Creator").toString(),
+                thumbnail:
+                  (o.thumbnail_url ?? "").toString() ||
+                  `https://i.ytimg.com/vi/${v.youtubeId}/hqdefault.jpg`,
+              };
+            } catch {
+              return {
+                youtubeId: v.youtubeId,
+                title: "홍보 영상",
+                channel: "Creator",
+                thumbnail: `https://i.ytimg.com/vi/${v.youtubeId}/hqdefault.jpg`,
+              };
+            }
+          })
+        );
+
+        if (!mounted) return;
+        setCards(built);
+        setPage(0);
+      } catch {
+        if (!mounted) return;
+        setCards([]);
+        setPage(0);
+      } finally {
+        if (!mounted) return;
+        setLoading(false);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+      if (rotationTimerRef.current) window.clearInterval(rotationTimerRef.current);
+      rotationTimerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    resetRotation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards.length, expanded, pageCount]);
+
+  const hoverItems = useMemo(
+    () =>
+      visible.map((v) => ({
+        title: v.title,
+        channel: v.channel,
+        thumbnail: v.thumbnail,
+        youtubeId: v.youtubeId,
+      })),
+    [visible]
+  );
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <div className="text-lg font-semibold">크리에이터 영상</div>
+          <div className="mt-1 text-sm text-neutral-600">
+            승인된 영상 홍보 신청이 시간대에 맞춰 자동으로 노출돼요
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm hover:bg-neutral-50"
+          >
+            {expanded ? "접기" : "더 보기"}
+          </button>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs text-neutral-500">
+          {expanded ? <>총 {cards.length}개 중 8개 표시</> : <>{cards.length === 0 ? "0" : page + 1}/{pageCount} · 3분마다 다음 4개로 변경</>}
+        </div>
+
+        {!expanded && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onPrev}
+              disabled={loading || cards.length <= pageSize}
+              className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:opacity-40"
+              aria-label="prev"
+              title="이전"
+            >
+              {"<"}
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={loading || cards.length <= pageSize}
+              className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:opacity-40"
+              aria-label="next"
+              title="다음"
+            >
+              {">"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 text-sm text-neutral-600 shadow-sm">
+          불러오는 중…
+        </div>
+      ) : cards.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 text-sm text-neutral-600 shadow-sm">
+          승인된 영상 홍보 신청이 없습니다. 포인트 상점에서 신청 해주세요.
+        </div>
+      ) : (
+        <HoverVideoPreview items={hoverItems} />
+      )}
+    </section>
+  );
+}
+
+/** =======================
+ *  3) Home
+ * ======================= */
 export default function Home() {
+  const [eventTiles, setEventTiles] = useState<EventCard[]>([]);
+  const [eventTilesLoading, setEventTilesLoading] = useState(true);
+
+  const [jobsLoading, setJobsLoading] = useState(true);
+  const [jobsErr, setJobsErr] = useState<string | null>(null);
+  const [jobsPosts, setJobsPosts] = useState<HomePostItem[]>([]);
+
+  const [commLoading, setCommLoading] = useState(true);
+  const [commErr, setCommErr] = useState<string | null>(null);
+  const [commPosts, setCommPosts] = useState<HomePostItem[]>([]);
+  const [commBoards, setCommBoards] = useState<Noticeboard[]>([]);
+
+  const commBoardIdTo = useMemo(() => {
+    const m: Record<number, { slug: string; name: string }> = {};
+    commBoards.forEach((b) => (m[Number(b.id)] = { slug: b.slug, name: b.name }));
+    return m;
+  }, [commBoards]);
+
+  /** 이벤트 타일 */
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        setEventTilesLoading(true);
+        const res = await fetch("/api/public/home-event-tiles", { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json?.error ?? "fetch_failed");
+
+        const items = (json?.items ?? []) as HomeEventTileApiItem[];
+        const list = normalizeTilesToEvents(items);
+
+        if (!mounted) return;
+        setEventTiles(list);
+      } catch {
+        if (!mounted) return;
+        setEventTiles([]);
+      } finally {
+        if (!mounted) return;
+        setEventTilesLoading(false);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  /** 구인구직 최신글 */
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      setJobsLoading(true);
+      setJobsErr(null);
+
+      const { data, error } = await supabase
+        .from("posts")
+        .select("id,title,created_at,author_id,noticeboard_id")
+        .eq("noticeboard_id", NOTICEBOARD_ID_JOBS)
+        .eq("is_removed_by_admin", false)
+        .eq("is_hidden_by_reports", false)
+        .order("id", { ascending: false })
+        .limit(5);
+
+      if (!mounted) return;
+
+      if (error) {
+        console.error("home jobs posts fetch error:", error);
+        setJobsErr("구인구직 글을 불러오지 못했어요.");
+        setJobsPosts([]);
+        setJobsLoading(false);
+        return;
+      }
+
+      setJobsPosts((data ?? []) as HomePostItem[]);
+      setJobsLoading(false);
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  /** 커뮤니티 최신글 */
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      setCommLoading(true);
+      setCommErr(null);
+
+      const { data: nb, error: nbErr } = await supabase
+        .from("noticeboard")
+        .select("id,slug,name,group_key,is_active,sort_order,created_at")
+        .eq("group_key", COMMUNITY_GROUP_KEY)
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("id", { ascending: true });
+
+      if (!mounted) return;
+
+      if (nbErr) {
+        console.error("home community boards fetch error:", nbErr);
+        setCommErr("커뮤니티 게시판을 불러오지 못했어요.");
+        setCommBoards([]);
+        setCommPosts([]);
+        setCommLoading(false);
+        return;
+      }
+
+      const boards = (nb ?? []) as Noticeboard[];
+      setCommBoards(boards);
+
+      const boardIds = boards.map((b) => Number(b.id)).filter((n) => Number.isFinite(n));
+      if (boardIds.length === 0) {
+        setCommPosts([]);
+        setCommLoading(false);
+        return;
+      }
+
+      const { data: posts, error: postsErr } = await supabase
+        .from("posts")
+        .select("id,title,created_at,author_id,noticeboard_id")
+        .in("noticeboard_id", boardIds)
+        .eq("is_removed_by_admin", false)
+        .eq("is_hidden_by_reports", false)
+        .order("id", { ascending: false })
+        .limit(5);
+
+      if (!mounted) return;
+
+      if (postsErr) {
+        console.error("home community posts fetch error:", postsErr);
+        setCommErr("커뮤니티 글을 불러오지 못했어요.");
+        setCommPosts([]);
+        setCommLoading(false);
+        return;
+      }
+
+      setCommPosts((posts ?? []) as HomePostItem[]);
+      setCommLoading(false);
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  /** 공통: 타이틀 only 행 (두 리스트 동일 UI) */
+  const TitleRow = ({
+    href,
+    title,
+  }: {
+    href: string;
+    title: string;
+  }) => (
+    <Link
+      href={href}
+      className="block px-5 py-3 hover:bg-neutral-50"
+      title={title}
+    >
+      <div className="truncate text-sm font-medium text-neutral-900">{title}</div>
+    </Link>
+  );
+
   return (
     <div className="space-y-10">
       {/* 1) Banner */}
@@ -55,7 +666,6 @@ export default function Home() {
             backgroundPosition: "center",
           }}
         />
-        {/* 감성 그라데이션 오버레이 */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
 
         <div className="absolute bottom-0 left-0 right-0 p-5 md:p-7">
@@ -75,7 +685,7 @@ export default function Home() {
 
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Link
-                href="/boards/free"
+                href="/community"
                 className="rounded-lg bg-white px-4 py-2 text-sm font-medium text-black hover:bg-white/90"
               >
                 커뮤니티 둘러보기
@@ -91,24 +701,10 @@ export default function Home() {
         </div>
       </section>
 
-      {/* 2) Featured Videos (hover 2초 후 중앙 재생) */}
-      <section className="space-y-4">
-        <div className="flex items-end justify-between">
-          <div>
-            <div className="text-lg font-semibold">크리에이터 영상</div>
-            <div className="mt-1 text-sm text-neutral-600">
-              마우스를 올리면 2초 후 중앙에서 미리보기로 재생돼요
-            </div>
-          </div>
-          <Link href="/creators" className="text-sm text-neutral-700 hover:underline">
-            더 보기
-          </Link>
-        </div>
+      <PromoTicker />
+      <FeaturedVideos />
 
-        <HoverVideoPreview items={videos} />
-      </section>
-
-      {/* 3) Event shortcuts (4 tiles) */}
+      {/* 3) Event shortcuts */}
       <section className="space-y-4">
         <div className="flex items-end justify-between">
           <div>
@@ -122,186 +718,129 @@ export default function Home() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          {events.map((e, idx) => (
-            <Link
-              key={idx}
-              href={e.href}
-              className="group relative overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm"
-            >
-              <div
-                className="h-[120px] w-full bg-neutral-200 md:h-[140px]"
-                style={{
-                  backgroundImage: `url(${e.image})`,
-                  backgroundSize: "cover",
-                  backgroundPosition: "center",
-                }}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent opacity-90" />
-              <div className="absolute bottom-0 left-0 right-0 p-3">
-                <div className="text-sm font-semibold text-white group-hover:underline">
-                  {e.title}
+        {eventTilesLoading ? (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-5 text-sm text-neutral-600 shadow-sm">
+            불러오는 중…
+          </div>
+        ) : eventTiles.length === 0 ? (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-5 text-sm text-neutral-600 shadow-sm">
+            등록된 이벤트 바로가기가 없습니다. 운영자 페이지에서 설정해 주세요.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            {eventTiles.map((e, idx) => {
+              const clickable = e.href !== "#" && isSafeHref(e.href);
+              const inner = (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={e.image}
+                    alt={e.title}
+                    className="h-[120px] w-full object-cover md:h-[140px]"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent opacity-90" />
+                  <div className="absolute bottom-0 left-0 right-0 p-3">
+                    <div className="text-sm font-semibold text-white group-hover:underline">
+                      {e.title}
+                    </div>
+                  </div>
+                </>
+              );
+
+              return clickable ? (
+                <Link
+                  key={idx}
+                  href={e.href}
+                  className="group relative overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm"
+                  title={e.title}
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <div
+                  key={idx}
+                  className="group relative overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm opacity-90"
+                  title="링크가 설정되지 않았어요"
+                >
+                  {inner}
                 </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* 4) Jobs + quick access */}
+      {/* 4) 하단: 좌/우 동일 폭 + 제목만 동일 UI */}
       <section className="grid grid-cols-1 gap-6 md:grid-cols-12">
-        {/* Jobs */}
-        <div className="md:col-span-7">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between gap-4">
+        {/* 좌: 구인구직 */}
+        <div className="md:col-span-6">
+          <div className="rounded-2xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-neutral-100 bg-white px-5 py-4">
               <div>
                 <div className="text-lg font-semibold">구인구직</div>
-                <div className="mt-1 text-sm text-neutral-600">
-                  편집자/썸네일러/PD/매니저 등 팀원을 찾아보세요
-                </div>
+                <div className="mt-1 text-sm text-neutral-600">구인구직 게시판 미리보기</div>
               </div>
+
               <Link
                 href="/boards/jobs"
-                className="shrink-0 rounded-lg bg-neutral-900 px-3 py-2 text-sm text-white hover:bg-neutral-800"
+                className="shrink-0 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white hover:bg-neutral-800"
               >
                 바로가기
               </Link>
             </div>
 
-            {/* 최근 구인구직 목록(나중에 Supabase로 교체) */}
-            <div className="mt-4 divide-y divide-neutral-100">
-              {[
-                "영상 편집자 구합니다 (단기)",
-                "썸네일 디자이너 찾습니다",
-                "스트리밍 매니저 모집",
-              ].map((t, i) => (
-                <Link
-                  key={i}
-                  href="/boards/jobs"
-                  className="block rounded-lg px-2 py-3 -mx-2 hover:bg-neutral-50"
-                >
-                  <div className="truncate text-sm font-medium">{t}</div>
-                  <div className="mt-1 text-xs text-neutral-500">
-                    지역/원격 · 급여 협의 · 방금 전
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Quick shortcuts */}
-        <div className="md:col-span-5">
-          <div className="relative rounded-2xl border border-neutral-200 bg-white p-8.5 shadow-sm">
-            <div className="absolute top-5 left-6 text-lg font-semibold">바로가기</div>
-            <div className="absolute top-12 left-6 text-sm text-neutral-600">
-              자주 쓰는 메뉴를 모아두면 좋아요
-            </div>
-
-            <div className="mt-13 grid grid-cols-[1fr_1.02fr] gap-3"> {/* 바로가기 사이즈변경 */}
-              <Link
-                href="/boards/notice"
-                className="flex min-h-[20px] flex-col justify-center rounded-xl border border-neutral-200 bg-neutral-50 p-4 hover:bg-neutral-100"
-              >
-                <div className="text-sm font-semibold">공지</div>
-                <div className="mt-1 text-xs text-neutral-600">업데이트/안내</div>
-              </Link>
-
-              <Link
-                href="/boards/free"
-                className="flex min-h-[20px] flex-col justify-center rounded-xl border border-neutral-200 bg-neutral-50 p-4 hover:bg-neutral-100"
-              >
-                <div className="text-sm font-semibold">자유게시판</div>
-                <div className="mt-1 text-xs text-neutral-600">잡담/소통</div>
-              </Link>
-
-              <Link
-                href="/boards/collab"
-                className="flex min-h-[20px] flex-col justify-center rounded-xl border border-neutral-200 bg-neutral-50 p-4 hover:bg-neutral-100"
-              >
-                <div className="text-sm font-semibold">콜라보</div>
-                <div className="mt-1 text-xs text-neutral-600">함께 작업</div>
-              </Link>
-
-              <Link
-                href="/boards/qna"
-                className="flex min-h-[20px] flex-col justify-center rounded-xl border border-neutral-200 bg-neutral-50 p-4 hover:bg-neutral-100"
-              >
-                <div className="text-sm font-semibold">질문/답변</div>
-                <div className="mt-1 text-xs text-neutral-600">장비/편집/세팅</div>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5) Latest posts + boards shortcut */}
-      <section className="grid grid-cols-1 gap-6 md:grid-cols-12">
-        {/* Latest posts */}
-        <div className="md:col-span-8">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="text-lg font-semibold">전체글 목록</div>
-                <div className="mt-1 text-sm text-neutral-600">
-                  전체 게시판의 최신 글을 모아서 보여줘요
-                </div>
+            {jobsLoading ? (
+              <div className="p-5 text-sm text-neutral-600">불러오는 중…</div>
+            ) : jobsErr ? (
+              <div className="p-5 text-sm text-red-600">{jobsErr}</div>
+            ) : jobsPosts.length === 0 ? (
+              <div className="p-5 text-sm text-neutral-600">게시글이 없어요.</div>
+            ) : (
+              <div className="divide-y divide-neutral-100">
+                {jobsPosts.map((p) => (
+                  <TitleRow key={p.id} href={`/boards/jobs/${p.id}`} title={p.title} />
+                ))}
               </div>
-              <Link href="/posts" className="text-sm text-neutral-700 hover:underline">
-                더 보기
-              </Link>
-            </div>
-
-            <div className="mt-4 divide-y divide-neutral-100">
-              {[
-                { board: "자유", title: "오늘 촬영 장비 뭐 쓰세요?", meta: "댓글 8 · 1시간 전" },
-                { board: "질문", title: "프리미어 색보정 추천 LUT?", meta: "댓글 3 · 2시간 전" },
-                { board: "콜라보", title: "GTA5 같이 하실 분!", meta: "댓글 12 · 3시간 전" },
-                { board: "구인", title: "썸네일 외주 구해요", meta: "댓글 1 · 5시간 전" },
-              ].map((p, i) => (
-                <Link
-                  key={i}
-                  href="/posts"
-                  className="block rounded-lg px-2 py-3 -mx-2 hover:bg-neutral-50"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-neutral-100 px-2 py-1 text-[11px] text-neutral-700">
-                      {p.board}
-                    </span>
-                    <div className="min-w-0 truncate text-sm font-medium">{p.title}</div>
-                  </div>
-                  <div className="mt-1 text-xs text-neutral-500">{p.meta}</div>
-                </Link>
-              ))}
-            </div>
+            )}
           </div>
         </div>
 
-        {/* Boards list shortcut box */}
-        <div className="md:col-span-4">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm">
-            <div className="text-lg font-semibold">게시판 바로가기</div>
-            <div className="mt-1 text-sm text-neutral-600">
-              자주 가는 게시판을 빠르게 이동해요
+        {/* 우: 커뮤니티 */}
+        <div className="md:col-span-6">
+          <div className="rounded-2xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-neutral-100 bg-white px-5 py-4">
+              <div>
+                <div className="text-lg font-semibold">커뮤니티</div>
+                <div className="mt-1 text-sm text-neutral-600"> 커뮤니티 게시판 미리보기</div>
+              </div>
+
+              <Link
+                href="/community"
+                className="shrink-0 rounded-md bg-neutral-900 px-3 py-2 text-sm text-white hover:bg-neutral-800"
+              >
+                바로가기
+              </Link>
             </div>
 
-            <div className="mt-4 flex flex-col gap-2">
-              {[
-                { label: "공지", href: "/boards/notice" },
-                { label: "자유게시판", href: "/boards/free" },
-                { label: "구인구직", href: "/boards/jobs" },
-                { label: "콜라보", href: "/boards/collab" },
-                { label: "질문/답변", href: "/boards/qna" },
-              ].map((b, i) => (
-                <Link
-                  key={i}
-                  href={b.href}
-                  className="rounded-xl border border-neutral-200 px-4 py-3 text-sm hover:bg-neutral-50"
-                >
-                  {b.label}
-                </Link>
-              ))}
-            </div>
+            {commLoading ? (
+              <div className="p-5 text-sm text-neutral-600">불러오는 중…</div>
+            ) : commErr ? (
+              <div className="p-5 text-sm text-red-600">{commErr}</div>
+            ) : commPosts.length === 0 ? (
+              <div className="p-5 text-sm text-neutral-600">게시글이 없어요.</div>
+            ) : (
+              <div className="divide-y divide-neutral-100">
+                {commPosts.map((p) => {
+                  const bid = p.noticeboard_id ? Number(p.noticeboard_id) : NaN;
+                  const meta = Number.isFinite(bid) ? commBoardIdTo[bid] : null;
+                  const boardSlug = meta?.slug ?? null;
+                  const href = boardSlug ? `/community/${boardSlug}/${p.id}` : "/community";
+                  return <TitleRow key={p.id} href={href} title={p.title} />;
+                })}
+              </div>
+            )}
           </div>
         </div>
       </section>
