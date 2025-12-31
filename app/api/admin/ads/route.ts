@@ -54,7 +54,7 @@ export async function POST(req: Request) {
 
     const placement_slug = (body.placement_slug ?? "").trim() || null;
     const placement_slot =
-      Number.isFinite(body.placement_slot as any) && Number(body.placement_slot) >= 1
+      Number.isFinite(body.placement_slot as any) && Number(body.placement_slot) >= 0
         ? Math.floor(Number(body.placement_slot))
         : null;
 

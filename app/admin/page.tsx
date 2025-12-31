@@ -33,6 +33,7 @@ export default function AdminPage() {
   const canEvents = admin.role === "gold";
   const canPoint: boolean = admin?.role === "silver" || admin?.role === "gold";
   const canInquiries = admin.role === "gold" || admin.role === "silver";
+  const canPortfolio = admin.role === "gold";
 
   // ✅ 데이터 관리는 골드만
   const canData = admin.role === "gold";
@@ -117,6 +118,14 @@ export default function AdminPage() {
           <Link href="/admin/data" className="rounded-lg border p-4 hover:bg-neutral-50">
             <div className="font-medium">데이터 관리</div>
             <div className="text-xs text-neutral-500">기간별 인기글/게시판/신고/가입 등</div>
+          </Link>
+        )}
+
+        {/* ✅ 포트폴리오 관리 (골드만) */}
+        {canPortfolio && (
+          <Link href="/admin/portfolio" className="rounded-lg border p-4 hover:bg-neutral-50">
+            <div className="font-medium">포트폴리오 관리</div>
+            <div className="text-xs text-neutral-500">상단/하단 이미지 + 유튜브 6개</div>
           </Link>
         )}
       </div>

@@ -47,7 +47,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if ("placement_slug" in body) patch.placement_slug = (body.placement_slug ?? "").trim() || null;
     if ("placement_slot" in body) {
       const s = Number(body.placement_slot);
-      patch.placement_slot = Number.isFinite(s) && s >= 1 ? Math.floor(s) : null;
+      patch.placement_slot = Number.isFinite(s) && s >= 0 ? Math.floor(s) : null;
     }
 
     const { data, error } = await supabaseAdmin
