@@ -11,6 +11,21 @@ function isSafeInput(v: string) {
   return !bad.test(trimmed);
 }
 
+/**
+ * ✅ [여기에 안내 텍스트를 입력하세요]
+ * - 로그인 실패 사유/주의사항 등을 여기에 적어두면,
+ *   로그인 입력칸 위에 안내 박스로 표시돼요.
+ *
+ * 예)
+ * - “아이디 로그인은 가입 시 입력한 아이디를 넣어주세요.”
+ * - “Gmail은 스팸함도 확인해 주세요.”
+ * - “계정 정지/차단 시 로그인이 제한될 수 있어요.”
+ */
+const LOGIN_NOTICE_TEXT = `📌 로그인 안내 - 로그인이 안 될 경우 📌
+- 회원가입 후 이메일 인증을 하셔야 로그인이 가능.
+- Gmail로 가입한 경우 스팸함 확인.
+- 인증 후 입력값 문제는 비밀번호 확인이 필요.`;
+
 export default function LoginPage() {
   const [emailOrId, setEmailOrId] = useState("");
   const [password, setPassword] = useState("");
@@ -74,6 +89,14 @@ export default function LoginPage() {
           <div className="text-xl font-semibold">로그인</div>
           <div className="text-sm text-neutral-500">아이디(또는 이메일)로 로그인해요.</div>
         </div>
+
+        {/* ✅ [추가됨] 안내 메시지 박스 (로그인 입력칸 위) */}
+        {LOGIN_NOTICE_TEXT?.trim() && (
+          <div className="mb-3 whitespace-pre-line rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700">
+            {/* ✅ [여기에 표시되는 내용] 위의 LOGIN_NOTICE_TEXT를 수정하면 여기 내용이 바뀌어요 */}
+            {LOGIN_NOTICE_TEXT}
+          </div>
+        )}
 
         {msg && (
           <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
